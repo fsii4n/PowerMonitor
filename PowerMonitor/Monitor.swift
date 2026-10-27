@@ -24,6 +24,9 @@ class SystemMonitor: ObservableObject {
     @Published var thresholds: MetricThresholds = .defaults
     @Published var fanReadings: [FanReading] = []
     @Published var networkThroughput = NetworkThroughput(downloadBytesPerSecond: 0, uploadBytesPerSecond: 0)
+    @Published private(set) var localIPAddress: String?
+    @Published private(set) var domesticPublicIPAddress: String?
+    @Published private(set) var overseasPublicIPAddress: String?
     @Published var batteryStatus: BatteryStatus?
     @Published var diskStats = DiskStats(volumeName: "Macintosh HD", totalBytes: 0, availableBytes: 0, usedBytes: 0, readBytesPerSecond: 0, writeBytesPerSecond: 0)
     @Published var fanControlSettings: FanControlSettings = .defaults
@@ -47,6 +50,10 @@ class SystemMonitor: ObservableObject {
     private let nativeSampler = NativeTelemetrySampler()
     private let fanSensor = FanSensorReader()
     private let networkReader = NetworkSpeedReader()
+    private let publicIPReader = PublicIPReader()
+    private var publicIPFetchedAt: Date?
+    private var isFetchingPublicIP = false
+    private let publicIPRefreshInterval: TimeInterval = 60
     private let diskReader = DiskStatsReader()
     private let batteryReader = BatteryReader()
     private let fanControlService = FanControlService()
@@ -436,6 +443,41 @@ class SystemMonitor: ObservableObject {
             self.networkSourceName = name
             self.networkReader.setSelectedInterfaceName(name)
             self.saveConfig()
+        }
+    }
+
+    // IP addresses are refreshed on demand when the network detail opens. The WAN lookup
+    // is an outbound request, so it is throttled and only re-run early when the LAN changes.
+    func refreshIPAddresses() {
+        let local = networkReader.localIPv4Address()
+        let localChanged = local != localIPAddress
+        localIPAddress = local
+
+        let isStale = publicIPFetchedAt.map { Date().timeIntervalSince($0) > publicIPRefreshInterval } ?? true
+        guard !isFetchingPublicIP, localChanged || isStale else { return }
+
+        // Only a fully successful round is cached; a route that failed is retried on the next open.
+        isFetchingPublicIP = true
+        let group = DispatchGroup()
+        var allSucceeded = true
+        for route in PublicIPRoute.allCases {
+            group.enter()
+            publicIPReader.fetch(route: route) { [weak self] address in
+                DispatchQueue.main.async {
+                    defer { group.leave() }
+                    allSucceeded = allSucceeded && address != nil
+                    switch route {
+                        case .domestic:
+                            self?.domesticPublicIPAddress = address
+                        case .overseas:
+                            self?.overseasPublicIPAddress = address
+                    }
+                }
+            }
+        }
+        group.notify(queue: .main) { [weak self] in
+            self?.isFetchingPublicIP = false
+            self?.publicIPFetchedAt = allSucceeded ? Date() : nil
         }
     }
 

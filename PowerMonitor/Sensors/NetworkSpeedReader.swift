@@ -46,6 +46,25 @@ final class NetworkSpeedReader {
         return options.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 
+    // The LAN address follows the selected source, otherwise the primary IPv4 route.
+    // Tunnel interfaces (VPN / TUN-mode proxies) are skipped in favour of the physical link.
+    func localIPv4Address() -> String? {
+        if let selectedInterfaceName {
+            return ipv4Addresses(includePointToPoint: true)[selectedInterfaceName]
+        }
+
+        let addresses = ipv4Addresses(includePointToPoint: false)
+        if let primary = currentPrimaryInterfaces(keys: ["State:/Network/Global/IPv4"]).first,
+           let address = addresses[primary] {
+            return address
+        }
+        return addresses.keys
+            .filter { $0.hasPrefix("en") }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            .first
+            .flatMap { addresses[$0] }
+    }
+
     func setSelectedInterfaceName(_ name: String?) {
         selectedInterfaceName = name?.isEmpty == true ? nil : name
         lastSnapshot = nil
@@ -117,16 +136,49 @@ final class NetworkSpeedReader {
         return currentPrimaryInterfaces()
     }
 
-    private func currentPrimaryInterfaces() -> Set<String> {
+    private func ipv4Addresses(includePointToPoint: Bool) -> [String: String] {
+        var addresses: [String: String] = [:]
+        var pointer: UnsafeMutablePointer<ifaddrs>?
+
+        guard getifaddrs(&pointer) == 0, let first = pointer else {
+            return [:]
+        }
+        defer { freeifaddrs(pointer) }
+
+        var current: UnsafeMutablePointer<ifaddrs>? = first
+        while let interface = current {
+            let flags = Int32(interface.pointee.ifa_flags)
+            let name = String(cString: interface.pointee.ifa_name)
+
+            if (flags & IFF_UP) != 0,
+               (flags & IFF_RUNNING) != 0,
+               (flags & IFF_LOOPBACK) == 0,
+               includePointToPoint || (flags & IFF_POINTOPOINT) == 0,
+               addresses[name] == nil,
+               let address = interface.pointee.ifa_addr,
+               address.pointee.sa_family == UInt8(AF_INET) {
+                var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                if getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
+                    let text = host.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+                    // Self-assigned link-local addresses mean DHCP failed; they are not useful here.
+                    if !text.hasPrefix("169.254.") {
+                        addresses[name] = text
+                    }
+                }
+            }
+
+            current = interface.pointee.ifa_next
+        }
+
+        return addresses
+    }
+
+    private func currentPrimaryInterfaces(keys: [String] = ["State:/Network/Global/IPv4", "State:/Network/Global/IPv6"]) -> Set<String> {
         guard let store = SCDynamicStoreCreate(nil, "PowerMonitorNetworkReader" as CFString, nil, nil) else {
             return []
         }
 
         var interfaces = Set<String>()
-        let keys = [
-            "State:/Network/Global/IPv4",
-            "State:/Network/Global/IPv6"
-        ]
 
         for key in keys {
             guard let value = SCDynamicStoreCopyValue(store, key as CFString) as? [String: Any],

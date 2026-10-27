@@ -169,12 +169,24 @@ struct DetailPopupView: View {
                 case .network:
                     VStack(spacing: 6) {
                         DetailRow(icon: "point.3.filled.connected.trianglepath.dotted", label: "Interface", value: monitor.primaryNetworkInterfaceSummary)
+                        DetailRow(icon: "house", label: "LAN IP", value: monitor.localIPAddress ?? "--")
+                        // One row when both routes agree (no split proxy); missing addresses are hidden.
+                        if let domestic = monitor.domesticPublicIPAddress,
+                           let overseas = monitor.overseasPublicIPAddress,
+                           domestic != overseas {
+                            DetailRow(icon: "globe.asia.australia", label: "Domestic IP", value: domestic)
+                            DetailRow(icon: "globe", label: "Overseas IP", value: overseas)
+                        } else if let address = monitor.domesticPublicIPAddress ?? monitor.overseasPublicIPAddress {
+                            DetailRow(icon: "globe", label: "Public IP", value: address)
+                        }
+                        Divider().opacity(0.5)
                         DetailRow(icon: "arrow.up.circle", label: "Upload", value: formatRate(monitor.networkThroughput.uploadBytesPerSecond))
                         DetailRow(icon: "arrow.down.circle", label: "Download", value: formatRate(monitor.networkThroughput.downloadBytesPerSecond))
                         Divider().opacity(0.5)
                         DetailRow(icon: "network", label: "Total", value: formatRate(monitor.networkThroughput.totalBytesPerSecond))
                     }
                     .padding(.top, 4)
+                    .onAppear { monitor.refreshIPAddresses() }
                     Divider()
                     chartDetailRow
                     ResourceChartSection(points: monitor.networkHistory, yDomain: paddedDomain(from: monitor.networkHistory, minimumUpperBound: 100_000), accent: .mint, yUnit: .bytesPerSecond)
