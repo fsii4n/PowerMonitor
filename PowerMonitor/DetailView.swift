@@ -58,19 +58,15 @@ struct DetailPopupView: View {
             // Each metric uses a short summary block followed by a shared chart section.
             switch metric {
                 case .disk:
-                    VStack(spacing: 6) {
-                        DetailRow(icon: "internaldrive", label: "Volume", value: monitor.diskStats.volumeName)
-                        DetailRow(icon: "externaldrive.fill.badge.checkmark", label: "Used", value: formatBytes(monitor.diskStats.usedBytes))
-                        DetailRow(icon: "tray.full", label: "Available", value: formatBytes(monitor.diskStats.availableBytes))
-                        DetailRow(icon: "archivebox", label: "Total", value: formatBytes(monitor.diskStats.totalBytes))
-                        Divider().opacity(0.5)
-                        DetailRow(icon: "chart.pie.fill", label: "Usage", value: formatDiskUsage(usedBytes: monitor.diskStats.usedBytes, totalBytes: monitor.diskStats.totalBytes))
-                        Divider().opacity(0.5)
-                        DetailRow(icon: "arrow.down.circle", label: "Read", value: formatRate(monitor.diskStats.readBytesPerSecond))
-                        DetailRow(icon: "arrow.up.circle", label: "Write", value: formatRate(monitor.diskStats.writeBytesPerSecond))
-                        DetailRow(icon: "opticaldiscdrive.fill", label: "Total I/O", value: formatRate(monitor.diskStats.totalBytesPerSecond))
+                    diskGroup(monitor.diskStats, icon: "internaldrive")
+                        .padding(.top, 4)
+                    ForEach(monitor.externalDiskStats, id: \.volumeName) { external in
+                        Divider()
+                        Text("External")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(.secondary)
+                        diskGroup(external, icon: "externaldrive")
                     }
-                    .padding(.top, 4)
                     Divider()
                     chartDetailRow
                     ResourceChartSection(points: monitor.diskHistory, yDomain: paddedDomain(from: monitor.diskHistory, minimumUpperBound: 100_000), accent: .teal, yUnit: .bytesPerSecond)
@@ -288,6 +284,21 @@ struct DetailPopupView: View {
         let watts = String(format: "%.1f W", reading.watts)
         guard let volts = reading.volts, let amps = reading.amps else { return watts }
         return watts + String(format: " (%.1fV %.1fA)", volts, amps)
+    }
+
+    private func diskGroup(_ stats: DiskStats, icon: String) -> some View {
+        VStack(spacing: 6) {
+            DetailRow(icon: icon, label: "Volume", value: stats.volumeName)
+            DetailRow(icon: "externaldrive.fill.badge.checkmark", label: "Used", value: formatBytes(stats.usedBytes))
+            DetailRow(icon: "tray.full", label: "Available", value: formatBytes(stats.availableBytes))
+            DetailRow(icon: "archivebox", label: "Total", value: formatBytes(stats.totalBytes))
+            Divider().opacity(0.5)
+            DetailRow(icon: "chart.pie.fill", label: "Usage", value: formatDiskUsage(usedBytes: stats.usedBytes, totalBytes: stats.totalBytes))
+            Divider().opacity(0.5)
+            DetailRow(icon: "arrow.down.circle", label: "Read", value: formatRate(stats.readBytesPerSecond))
+            DetailRow(icon: "arrow.up.circle", label: "Write", value: formatRate(stats.writeBytesPerSecond))
+            DetailRow(icon: "opticaldiscdrive.fill", label: "Total I/O", value: formatRate(stats.totalBytesPerSecond))
+        }
     }
 
     private func formatDiskUsage(usedBytes: Int64, totalBytes: Int64) -> String {

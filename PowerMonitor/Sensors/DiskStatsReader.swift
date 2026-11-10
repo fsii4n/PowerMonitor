@@ -14,6 +14,7 @@ final class DiskStatsReader {
     private let diskSession = DASessionCreate(kCFAllocatorDefault)
     private var selectedVolumePath: String?
     private var lastSnapshot: DiskIOSnapshot?
+    private var externalSnapshots: [String: DiskIOSnapshot] = [:]
 
     var selectedSourcePath: String? {
         selectedVolumePath
@@ -57,36 +58,84 @@ final class DiskStatsReader {
     func setSelectedVolumePath(_ path: String?) {
         selectedVolumePath = path?.isEmpty == true ? nil : path
         lastSnapshot = nil
+        externalSnapshots = [:]
     }
 
     func read(intervalMs: Int) -> DiskStats {
         let volumeURL = resolvedVolumeURL()
+        let currentSnapshot = currentSnapshot(for: volumeURL)
+        defer { lastSnapshot = currentSnapshot }
+        return stats(for: volumeURL, current: currentSnapshot, previous: lastSnapshot, intervalMs: intervalMs)
+    }
+
+    // External drives get their own stats group in the SSD detail panel. The volume
+    // already shown as the main source is skipped so it never appears twice.
+    func readExternal(intervalMs: Int) -> [DiskStats] {
+        let primaryPath = resolvedVolumeURL().path
+        var snapshots: [String: DiskIOSnapshot] = [:]
+        defer { externalSnapshots = snapshots }
+
+        return externalVolumeURLs()
+            .filter { $0.path != primaryPath }
+            .map { url in
+                let current = currentSnapshot(for: url)
+                snapshots[url.path] = current
+                return stats(for: url, current: current, previous: externalSnapshots[url.path], intervalMs: intervalMs)
+            }
+            .sorted { $0.volumeName.localizedStandardCompare($1.volumeName) == .orderedAscending }
+    }
+
+    private func stats(for volumeURL: URL, current: DiskIOSnapshot?, previous: DiskIOSnapshot?, intervalMs: Int) -> DiskStats {
         let values = try? volumeURL.resourceValues(forKeys: [.volumeNameKey, .volumeTotalCapacityKey, .volumeAvailableCapacityKey])
         let total = Int64(values?.volumeTotalCapacity ?? 0)
         let available = Int64(values?.volumeAvailableCapacity ?? 0)
         let used = max(0, total - available)
 
-        let currentSnapshot = currentSnapshot(for: volumeURL)
-        defer { lastSnapshot = currentSnapshot }
-
         let throughput: (Double, Double)
-        if let currentSnapshot, let previous = lastSnapshot {
+        if let current, let previous {
             let interval = max(Double(intervalMs) / 1000.0, 0.1)
-            let readDelta = currentSnapshot.readBytes >= previous.readBytes ? (currentSnapshot.readBytes - previous.readBytes) : 0
-            let writeDelta = currentSnapshot.writtenBytes >= previous.writtenBytes ? (currentSnapshot.writtenBytes - previous.writtenBytes) : 0
+            let readDelta = current.readBytes >= previous.readBytes ? (current.readBytes - previous.readBytes) : 0
+            let writeDelta = current.writtenBytes >= previous.writtenBytes ? (current.writtenBytes - previous.writtenBytes) : 0
             throughput = (Double(readDelta) / interval, Double(writeDelta) / interval)
         } else {
             throughput = (0, 0)
         }
 
         return DiskStats(
-            volumeName: values?.volumeName ?? "Macintosh HD",
+            volumeName: values?.volumeName ?? volumeURL.lastPathComponent,
             totalBytes: total,
             availableBytes: available,
             usedBytes: used,
             readBytesPerSecond: throughput.0,
             writeBytesPerSecond: throughput.1
         )
+    }
+
+    // Physical external drives only: network shares are not local, and mounted disk
+    // images report the "Virtual Interface" protocol.
+    private func externalVolumeURLs() -> [URL] {
+        let keys: [URLResourceKey] = [.volumeIsInternalKey, .volumeIsLocalKey]
+        guard let session = diskSession,
+              let urls = fileManager.mountedVolumeURLs(
+                includingResourceValuesForKeys: keys,
+                options: [.skipHiddenVolumes]
+              ) else {
+            return []
+        }
+
+        return urls.filter { url in
+            guard let values = try? url.resourceValues(forKeys: Set(keys)),
+                  values.volumeIsLocal == true,
+                  values.volumeIsInternal != true,
+                  let disk = DADiskCreateFromVolumePath(kCFAllocatorDefault, session, url as CFURL),
+                  let description = DADiskCopyDescription(disk) as? [CFString: Any] else {
+                return false
+            }
+            if description[kDADiskDescriptionDeviceInternalKey] as? Bool == true {
+                return false
+            }
+            return description[kDADiskDescriptionDeviceProtocolKey] as? String != "Virtual Interface"
+        }
     }
 
     private func resolvedVolumeURL() -> URL {

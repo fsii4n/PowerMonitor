@@ -41,6 +41,7 @@ class SystemMonitor: ObservableObject {
     @Published var powerHistory: [ResourcePoint] = []
     @Published var fanHistory: [ResourcePoint] = []
     @Published var networkHistory: [ResourcePoint] = []
+    @Published var externalDiskStats: [DiskStats] = []
     @Published var diskHistory: [ResourcePoint] = []
     @Published var batteryHistory: [ResourcePoint] = []
     private var samplingTimer: DispatchSourceTimer?
@@ -291,6 +292,7 @@ class SystemMonitor: ObservableObject {
         let disk = shouldReadDiskMetrics
             ? diskReader.read(intervalMs: intervalMs)
             : DiskStats(volumeName: diskStats.volumeName, totalBytes: 0, availableBytes: 0, usedBytes: 0, readBytesPerSecond: 0, writeBytesPerSecond: 0)
+        let externalDisks = shouldReadDiskMetrics ? diskReader.readExternal(intervalMs: intervalMs) : []
         let diskY = disk.readBytesPerSecond
         let battery = shouldReadBatteryMetrics ? batteryReader.read() : nil
         let network: NetworkThroughput
@@ -314,6 +316,9 @@ class SystemMonitor: ObservableObject {
             self.fanReadings = fans
             self.networkThroughput = network
             self.diskStats = disk
+            if self.externalDiskStats != externalDisks {
+                self.externalDiskStats = externalDisks
+            }
             self.batteryStatus = battery
             self.appendSample(&self.cpuHistory, value: cpuY, timestamp: timestamp)
             self.appendSample(&self.gpuHistory, value: gpuY, timestamp: timestamp)
