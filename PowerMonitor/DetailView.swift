@@ -789,8 +789,38 @@ struct SleepDisabledRow: View {
     @ObservedObject var monitor: SystemMonitor
     @State private var isDisabled = SleepDisabledSetting.read()
     @State private var isChanging = false
+    @ObservedObject private var lidWatcher = LidDisplayOffWatcher.shared
 
     var body: some View {
+        VStack(spacing: 6) {
+            sleepRow
+            // Only relevant while sleep is disabled; otherwise closing the lid sleeps the Mac.
+            if isDisabled {
+                HStack {
+                    Image(systemName: "laptopcomputer")
+                        .frame(width: 16)
+                        .foregroundColor(.accentColor)
+                    Text("Lid Closed")
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Text(lidWatcher.isEnabled ? "Display Off" : "Display On")
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    Toggle("Turn display off when the lid closes", isOn: $lidWatcher.isEnabled)
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .labelsHidden()
+                        .help("Turn the display off as soon as the lid closes while sleep is disabled")
+                }
+            }
+        }
+        // Re-read on every sample so changes made elsewhere (pmset, other apps) show up.
+        .onReceive(monitor.$data) { _ in
+            if !isChanging { isDisabled = SleepDisabledSetting.read() }
+        }
+    }
+
+    private var sleepRow: some View {
         HStack {
             Image(systemName: isDisabled ? "moon.zzz.fill" : "moon.zzz")
                 .frame(width: 16)
@@ -808,10 +838,6 @@ struct SleepDisabledRow: View {
                 .labelsHidden()
                 .disabled(isChanging)
                 .help("Changing this runs pmset disablesleep and needs an administrator password")
-        }
-        // Re-read on every sample so changes made elsewhere (pmset, other apps) show up.
-        .onReceive(monitor.$data) { _ in
-            if !isChanging { isDisabled = SleepDisabledSetting.read() }
         }
     }
 
