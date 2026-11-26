@@ -210,6 +210,8 @@ struct DetailPopupView: View {
                         } else {
                             DetailRow(icon: "questionmark.circle", label: "Status", value: "No battery")
                         }
+                        Divider().opacity(0.5)
+                        SleepDisabledRow(monitor: monitor)
                     }
                     .padding(.top, 4)
                     Divider()
@@ -778,6 +780,51 @@ struct DetailRow: View {
             Spacer()
             Text(value)
                 .font(.system(size: 12, weight: .medium, design: .monospaced))
+        }
+    }
+}
+
+// Shows the system-wide `pmset disablesleep` flag and lets the user flip it.
+struct SleepDisabledRow: View {
+    @ObservedObject var monitor: SystemMonitor
+    @State private var isDisabled = SleepDisabledSetting.read()
+    @State private var isChanging = false
+
+    var body: some View {
+        HStack {
+            Image(systemName: isDisabled ? "moon.zzz.fill" : "moon.zzz")
+                .frame(width: 16)
+                .foregroundColor(isDisabled ? .orange : .accentColor)
+            Text("Sleep")
+                .font(.system(size: 12))
+                .foregroundColor(.secondary)
+            Spacer()
+            Text(isDisabled ? "Disabled" : "Allowed")
+                .font(.system(size: 12, weight: .medium, design: .monospaced))
+                .foregroundColor(isDisabled ? .orange : .primary)
+            Toggle("Allow sleep", isOn: Binding(get: { !isDisabled }, set: { setDisabled(!$0) }))
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .labelsHidden()
+                .disabled(isChanging)
+                .help("Changing this runs pmset disablesleep and needs an administrator password")
+        }
+        // Re-read on every sample so changes made elsewhere (pmset, other apps) show up.
+        .onReceive(monitor.$data) { _ in
+            if !isChanging { isDisabled = SleepDisabledSetting.read() }
+        }
+    }
+
+    private func setDisabled(_ disabled: Bool) {
+        guard !isChanging, disabled != isDisabled else { return }
+        isChanging = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = SleepDisabledSetting.write(disabled)
+            DispatchQueue.main.async {
+                // Trust the system, not the request: a cancelled prompt leaves the flag as it was.
+                isDisabled = SleepDisabledSetting.read()
+                isChanging = false
+            }
         }
     }
 }

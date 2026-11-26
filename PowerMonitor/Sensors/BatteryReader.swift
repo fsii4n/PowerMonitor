@@ -124,3 +124,36 @@ final class BatteryReader {
         (value as? NSNumber).map { Double($0.int64Value) }
     }
 }
+
+// The system-wide `pmset disablesleep` flag. When set, the Mac never sleeps, not even
+// with the lid closed, so it is worth surfacing next to the battery numbers.
+enum SleepDisabledSetting {
+    // The power root domain mirrors the flag, so reading needs no privileges.
+    static func read() -> Bool {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        guard service != IO_OBJECT_NULL else { return false }
+        defer { IOObjectRelease(service) }
+        let value = IORegistryEntryCreateCFProperty(service, "SleepDisabled" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+        return value as? Bool ?? false
+    }
+
+    // Writing needs root, so macOS shows its administrator prompt. Blocks until the
+    // prompt is answered; returns false when it is cancelled or pmset fails.
+    static func write(_ disabled: Bool) -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        process.arguments = [
+            "-e",
+            "do shell script \"/usr/bin/pmset -a disablesleep \(disabled ? 1 : 0)\" with administrator privileges"
+        ]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            return false
+        }
+        process.waitUntilExit()
+        return process.terminationStatus == 0
+    }
+}
